@@ -1,8 +1,8 @@
 document.addEventListener('DOMContentLoaded', () => {
 
     // --- START: TWO-TIERED FRONT-END PASSWORD PROTECTION ---
-    const ACCESS_PASSWORD_FULL = "VFL123"; // Full access password
-    const ACCESS_PASSWORD_LIMITED = "VFL123";  // Limited access password
+    const ACCESS_PASSWORD_FULL = "1"; // Full access password
+    const ACCESS_PASSWORD_LIMITED = "123";  // Limited access password
     let currentAccessLevel = null; // To store 'full' or 'limited'
     const accessDeniedOverlay = document.getElementById('accessDeniedOverlay');
     const dashboardContent = document.getElementById('dashboardContent');
@@ -305,17 +305,16 @@ const PREDEFINED_BRANCHES = [
 
   // NEW HELPER FUNCTION TO PARSE DATE WITH SECONDS (Included here for context, ensure it's present in your full script)
 function parseDateWithTime(dateString) {
-    // Updated regex: The seconds part (:(\d{2})) is now optional using the '?' quantifier
-    const parts = dateString.match(/(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})(?::(\d{2}))?/);
-    
+    // Expected format: DD/MM/YYYY HH:MM:SS
+    const parts = dateString.match(/(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2}):(\d{2})/);
     if (parts) {
         const [, day, month, year, hours, minutes, seconds] = parts;
-        // If seconds are missing in the cell, default them to 0
-        const safeSeconds = seconds || 0; 
-        return new Date(year, month - 1, day, hours, minutes, safeSeconds);
+        // Note: Month is 0-indexed in JavaScript Date objects (January is 0, December is 11)
+        return new Date(year, month - 1, day, hours, minutes, seconds);
     }
-    
-    // Fallback if the date is in a completely different format
+    // Fallback for potentially different formats or invalid dates
+    // This might still produce an invalid date if the format is very off,
+    // but the main goal is to handle DD/MM/YYYY HH:MM:SS correctly.
     return new Date(dateString); 
 }
 
@@ -841,7 +840,7 @@ function renderNonParticipatingBranches() {
         // Main Headers
         headerRow.insertCell().textContent = 'Employee Name';
         headerRow.insertCell().textContent = 'Branch Name';
-        headerRow.insertCell().textContent = 'Employee Code';
+        headerRow.insertCell().textContent = 'Designation';
         
         // Define metrics for the performance table
         const metrics = ['Visit', 'Call', 'Reference', 'New Customer Leads'];
@@ -854,11 +853,10 @@ function renderNonParticipatingBranches() {
         });
 
         // Sub-headers
-        // Sub-headers
-headerRow = thead.insertRow(); // New row for sub-headers
-headerRow.insertCell(); // Empty cell for Employee Name
-headerRow.insertCell(); // Empty cell for Branch Name
-headerRow.insertCell(); // Empty cell for Employee Code
+        headerRow = thead.insertRow(); // New row for sub-headers
+        headerRow.insertCell(); // Empty cell for Employee Name
+        headerRow.insertCell(); // Empty cell for Branch Name
+        headerRow.insertCell(); // Empty cell for Designation
         metrics.forEach(() => {
             ['Act', 'Tgt', '%'].forEach(subHeader => {
                 const th = document.createElement('th');
@@ -899,10 +897,10 @@ headerRow.insertCell(); // Empty cell for Employee Code
             const performance = calculatePerformance(totalActivity, targets);
 
             const row = tbody.insertRow();
-            const row = tbody.insertRow();
-row.insertCell().textContent = employeeName;
-row.insertCell().textContent = branchName;
-row.insertCell().textContent = employeeCode; // Injects Employee Code instead of designation
+            row.insertCell().textContent = employeeName;
+            row.insertCell().textContent = branchName;
+            row.insertCell().textContent = designation;
+
             metrics.forEach(metric => {
                 const actualValue = totalActivity[metric] || 0;
                 const targetValue = targets[metric] || 0; // Ensure target is 0 if undefined
