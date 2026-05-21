@@ -841,7 +841,7 @@ function renderNonParticipatingBranches() {
         // Main Headers
         headerRow.insertCell().textContent = 'Employee Name';
         headerRow.insertCell().textContent = 'Branch Name';
-        headerRow.insertCell().textContent = 'Designation';
+        headerRow.insertCell().textContent = 'Employee Code';
         
         // Define metrics for the performance table
         const metrics = ['Visit', 'Call', 'Reference', 'New Customer Leads'];
