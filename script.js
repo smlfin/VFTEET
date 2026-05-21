@@ -854,10 +854,11 @@ function renderNonParticipatingBranches() {
         });
 
         // Sub-headers
-        headerRow = thead.insertRow(); // New row for sub-headers
-        headerRow.insertCell(); // Empty cell for Employee Name
-        headerRow.insertCell(); // Empty cell for Branch Name
-        headerRow.insertCell(); // Empty cell for Designation
+        // Sub-headers
+headerRow = thead.insertRow(); // New row for sub-headers
+headerRow.insertCell(); // Empty cell for Employee Name
+headerRow.insertCell(); // Empty cell for Branch Name
+headerRow.insertCell(); // Empty cell for Employee Code
         metrics.forEach(() => {
             ['Act', 'Tgt', '%'].forEach(subHeader => {
                 const th = document.createElement('th');
@@ -898,10 +899,10 @@ function renderNonParticipatingBranches() {
             const performance = calculatePerformance(totalActivity, targets);
 
             const row = tbody.insertRow();
-            row.insertCell().textContent = employeeName;
-            row.insertCell().textContent = branchName;
-            row.insertCell().textContent = designation;
-
+            const row = tbody.insertRow();
+row.insertCell().textContent = employeeName;
+row.insertCell().textContent = branchName;
+row.insertCell().textContent = employeeCode; // Injects Employee Code instead of designation
             metrics.forEach(metric => {
                 const actualValue = totalActivity[metric] || 0;
                 const targetValue = targets[metric] || 0; // Ensure target is 0 if undefined
