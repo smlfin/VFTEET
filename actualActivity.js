@@ -86,12 +86,12 @@ function buildActivity(rows, map) {
     const id = empId(r[4]) || nameKey(emp), code = clean(r[24]);
     const path = pathFor(id, code, branch, map);
     if (path[0] === "Not mapped") issue(`Branch not in mapping (code ${code || "blank"})`);
-    list.push({ y: date.getFullYear(), m: date.getMonth(), type, id, emp: map.roster[id]?.name || emp, path });
+    list.push({ date, info: [r[9], r[19], r[20], r[21]].map(clean), y: date.getFullYear(), m: date.getMonth(), type, id, emp: map.roster[id]?.name || emp, path });
   });
   return { list, issues };
 }
 
-let MAP, DATA;
+let MAP, DATA, TM = "";
 
 async function load() {
   $("status").textContent = "Loading data…";
@@ -133,15 +133,16 @@ const period = () => DATA.list.filter(a => a.y == $("year").value && a.m == $("m
 
 function fillTM() {
   const tms = new Set(DATA.list.map(a => a.path[0]));
-  options($("tm"), [["", "All"], ...[...tms].sort().map(t => [t, t.replace("TM: ", "")])], $("tm").value);
+  if (!tms.has(TM)) TM = "";
+  $("tms").innerHTML = ["", ...[...tms].sort()].map(t => `<button data-tm="${esc(t)}">${esc(t.replace("TM: ", "") || "All")}</button>`).join("");
   render();
 }
 
 /* One record per staff per branch for the selected period */
 function staffRows() {
-  const out = {}, tm = $("tm").value;
-  const add = (path, id, name) => out[path.join("|") + id] ||= { path, id, name, v: 0, c: 0, r: 0 };
-  period().forEach(a => add(a.path, a.id, a.emp)[a.type]++);
+  const out = {}, tm = TM;
+  const add = (path, id, name) => out[path.join("|") + id] ||= { path, id, name, v: 0, c: 0, r: 0, log: [] };
+  period().forEach(a => { const x = add(a.path, a.id, a.emp); x[a.type]++; x.log.push(a); });
   // show zero-activity active staff (roster) and branches with no entries
   Object.values(MAP.roster).filter(s => s.active).forEach(s => add(pathFor(s.id, s.code, s.branch, MAP), s.id, s.name));
   const rows = Object.values(out);
@@ -159,34 +160,49 @@ const totals = rows => rows.reduce((t, x) => {
   return t;
 }, { v: 0, c: 0, r: 0, ids: new Set() });
 
-const cells = (label, t, staff) => {
-  const all = t.v + t.c + t.r;
-  return `<span>${label}</span><span>${t.v}</span><span>${t.c}</span><span>${t.r}</span><span>${all}</span><span>${staff}</span>`;
+const badges = t => `<span class="b ${t.v ? "v" : ""}">V: ${t.v}</span><span class="b ${t.c ? "c" : ""}">C: ${t.c}</span>${t.r ? `<span class="b">R: ${t.r}</span>` : ""}`;
+const groupBy = (rows, fn) => {
+  const g = {};
+  rows.forEach(x => (g[fn(x)] ||= []).push(x));
+  return Object.entries(g).sort((a, b) => a[0].localeCompare(b[0]));
 };
+const levels = p => ({ dm: p.length === 4 ? p[1] : "", um: p.length === 4 ? p[2] : p.length === 3 ? p[1] : "", branch: p[p.length - 1] });
+const TYPE = { v: "Visit", c: "Call", r: "Reference" };
 
-function node(rows, depth) {
-  const groups = {};
-  rows.forEach(x => (groups[x.path[depth]] ||= []).push(x));
-  return Object.keys(groups).sort().map(key => {
-    const g = groups[key], t = totals(g), leaf = g[0].path.length === depth + 1;
-    const pad = `style="padding-left:${10 + depth * 18}px"`;
-    const inner = leaf
-      ? g.filter(x => !x.empty).sort((a, b) => a.name.localeCompare(b.name)).map(x =>
-          `<div class="row ${x.v + x.c + x.r ? "" : "zero"}">${cells(`${esc(x.name)} <small>${esc(x.id)}</small>`, x, "")}</div>`
-            .replace("<span>", `<span style="padding-left:${28 + depth * 18}px">`)).join("")
-      : node(g, depth + 1);
-    return `<details class="d${depth}"><summary class="row ${t.ids.size ? "" : "zero"}">${cells(esc(key), t, t.ids.size).replace("<span>", `<span ${pad}>`)}</summary>${inner}</details>`;
-  }).join("");
+function staffBlock(x) {
+  const log = x.log.sort((a, b) => a.date - b.date).map(a =>
+    `<tr><td>${a.date.toLocaleDateString("en-GB")}</td><td>${TYPE[a.type]}</td>${a.info.map(c => `<td>${esc(c)}</td>`).join("")}</tr>`).join("");
+  const head = `<span>${esc(x.name)} <small>${esc(x.id)}</small></span><span>${badges(x)}</span>`;
+  if (!log) return `<div class="staff none">${head}</div>`;
+  return `<details><summary class="staff">${head}</summary><div class="log"><table><tr><th>Date</th><th>Type</th><th>Customer</th><th>Product</th><th>Status</th><th>Remarks</th></tr>${log}</table></div></details>`;
+}
+
+function branchBlock([name, rows]) {
+  const staff = rows.filter(x => !x.empty).sort((a, b) => a.name.localeCompare(b.name));
+  return `<div class="branch"><div class="bhead"><span>${esc(name)}</span><span>${badges(totals(rows))}</span></div>${
+    staff.map(staffBlock).join("") || '<div class="staff none">No activity this month</div>'}</div>`;
+}
+
+function tmSection([tm, rows]) {
+  const dms = groupBy(rows, x => levels(x.path).dm || tm).map(([dm, g]) =>
+    `<div class="card"><div class="head dm"><span>${esc(dm)}</span><span>${badges(totals(g))}</span></div>${
+      groupBy(g, x => levels(x.path).um || levels(x.path).branch).map(([um, u]) =>
+        `<div class="staff"><span>${esc(um)}</span><span>${badges(totals(u))}</span></div>`).join("")}</div>`).join("");
+  const ums = groupBy(rows, x => levels(x.path).um || tm).map(([um, g]) =>
+    `<div class="card"><div class="head um"><span>${esc(um)}</span><span>${badges(totals(g))}</span></div>${
+      groupBy(g, x => levels(x.path).branch).map(branchBlock).join("")}</div>`).join("");
+  return `<section class="tm"><h2><span>${esc(tm)}</span><span>${badges(totals(rows))}</span></h2><h3>District management</h3><div class="grid">${dms}</div><h3>Unit management and tagged staff</h3><div class="grid">${ums}</div></section>`;
 }
 
 function render() {
   const rows = staffRows(), t = totals(rows);
-  $("summary").innerHTML = [["Visits", t.v], ["Calls", t.c], ["References", t.r], ["Total", t.v + t.c + t.r], ["Active staff", t.ids.size]]
+  $("summary").innerHTML = [["Visits", t.v], ["Calls", t.c], ["References", t.r], ["Active staff", t.ids.size]]
     .map(([l, n]) => `<div>${l}<b>${n}</b></div>`).join("");
-  $("tree").innerHTML = `<div class="row cols"><span>TM / DM / UM / Branch / Staff</span><span>Visits</span><span>Calls</span><span>Refs</span><span>Total</span><span>Active</span></div>` + node(rows, 0);
+  $("tree").innerHTML = groupBy(rows, x => x.path[0]).map(tmSection).join("");
+  [...$("tms").children].forEach(b => b.classList.toggle("on", b.dataset.tm === TM));
   const is = DATA.issues;
-  $("checks").innerHTML = `<summary>Data checks: ${is.length} issues (all periods)</summary><table><tr><th>Sheet row</th><th>Employee</th><th>Branch</th><th>Date typed</th><th>Issue</th></tr>${is.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</table>`;
-  $("expand").textContent = "Expand all";
+  $("checks").innerHTML = `<summary>Data checks: ${is.length} issues (all periods)</summary><div class="log"><table><tr><th>Sheet row</th><th>Employee</th><th>Branch</th><th>Date typed</th><th>Issue</th></tr>${is.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</table></div>`;
+  $("expand").textContent = "Show all entries";
 }
 
 function exportCSV() {
@@ -213,13 +229,14 @@ document.addEventListener("DOMContentLoaded", () => {
   if (launch) launch.onclick = () => window.open("actualactivity.htm", "SML_Activity", "width=1300,height=900,resizable=yes,scrollbars=yes");
   if (!$("year")) return;
   $("year").onchange = () => DATA && fillMonths();
-  $("month").onchange = $("tm").onchange = () => DATA && render();
+  $("month").onchange = () => DATA && render();
+  $("tms").onclick = e => { if (e.target.dataset.tm !== undefined) { TM = e.target.dataset.tm; render(); } };
   $("refresh").onclick = load;
   $("export").onclick = exportCSV;
   $("expand").onclick = e => {
-    const open = e.target.textContent === "Expand all";
+    const open = e.target.textContent === "Show all entries";
     $("tree").querySelectorAll("details").forEach(d => d.open = open);
-    e.target.textContent = open ? "Collapse all" : "Expand all";
+    e.target.textContent = open ? "Hide entries" : "Show all entries";
   };
   load();
 });
