@@ -416,10 +416,33 @@ function parseCSVLine(line) {
 }
 
 
+// Activity records for All Branch Snapshot, built with the same rules as the Actual Activity report
+// (parseCSV, buildMapping and buildActivity come from actualActivity.js, loaded before this file)
+let actualRecords = null; // null = still loading
+let actualLoadError = '';
+
+async function fetchActualActivity() {
+    try {
+        const get = async gid => {
+            const res = await fetch(SHEET + gid, { cache: 'no-store' });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return window.parseCSV(await res.text()); // row arrays, not this file's parseCSV
+        };
+        const [rows, mappingRows] = await Promise.all([get(ACTIVITY_GID), get(MAPPING_GID)]);
+        const map = buildMapping(mappingRows);
+        actualRecords = rows.flatMap(r => buildActivity([r], map).list.map(a =>
+            ({ ...a, isNew: (r[7] || '').trim().toLowerCase() === 'new' })));
+        actualLoadError = '';
+    } catch (error) {
+        console.error('Error loading actual activity:', error);
+        actualLoadError = error.message;
+    }
+}
+
 // Process fetched data to populate filters and prepare for reports
 async function processData() {
     // Only fetch canvassing data, ignoring MasterEmployees for front-end reports
-    await fetchCanvassingData();
+    await Promise.all([fetchCanvassingData(), fetchActualActivity()]);
 
     // Re-initialize allUniqueBranches from the predefined list
     allUniqueBranches = [...PREDEFINED_BRANCHES].sort(); // Use the hardcoded list
@@ -739,9 +762,16 @@ function calculateTotalActivity(entries) {
     return { totalActivity, productInterests: [...productInterests] };
 }
 
-// Render All Branch Snapshot (now uses PREDEFINED_BRANCHES and checks for participation)
+// Render All Branch Snapshot (by activity date, same figures as the Actual Activity report)
 function renderAllBranchSnapshot() {
     reportDisplay.innerHTML = '<h2>All Branch Snapshot</h2>';
+
+    if (!actualRecords) {
+        reportDisplay.innerHTML += actualLoadError
+            ? `<p>Could not load activity data (${actualLoadError}). Please reload the page.</p>`
+            : '<p>Loading data...</p>';
+        return;
+    }
 
     const table = document.createElement('table');
     table.className = 'all-branch-snapshot-table';
@@ -757,36 +787,46 @@ function renderAllBranchSnapshot() {
 
     const tbody = table.createTBody();
 
-    // Get selected month value
-    const selectedMonthValue = monthSelect.value;
-    const filteredData = filterDataByMonth(allCanvassingData, selectedMonthValue);
+    // Ignore spacing, punctuation, case and doubled letters when matching branch names
+    const branchKey = name => name.toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/(.)\1+/g, '$1');
+    const branches = new Map();
+    const addBranch = name => {
+        const key = branchKey(name);
+        if (!branches.has(key)) branches.set(key, { name, staff: new Set(), v: 0, c: 0, r: 0, leads: 0 });
+        return branches.get(key);
+    };
+    PREDEFINED_BRANCHES.forEach(addBranch); // branches with no activity still show as zero
 
-    PREDEFINED_BRANCHES.forEach(branch => {
-        const branchActivityEntries = filteredData.filter(entry => entry[HEADER_BRANCH_NAME] === branch);
-        const { totalActivity } = calculateTotalActivity(branchActivityEntries); // Destructure to get totalActivity
-        const employeeCodesInBranch = [...new Set(branchActivityEntries.map(entry => entry[HEADER_EMPLOYEE_CODE]))];
-        const displayEmployeeCount = employeeCodesInBranch.length;
+    const [month, year] = monthSelect.value.split('-').map(Number); // empty selection = all months
+    actualRecords
+        .filter(a => !monthSelect.value || (a.m === month - 1 && a.y === year))
+        .forEach(a => {
+            // Last level of the Actual Activity hierarchy is "Branch (code)"
+            const name = a.path[a.path.length - 1].replace(/\s*\([^()]*\)$/, '').toUpperCase();
+            const branch = addBranch(name);
+            branch[a.type]++;
+            branch.staff.add(a.id);
+            if (a.isNew) branch.leads++;
+        });
 
+    const total = { name: 'TOTAL', staff: new Set(), v: 0, c: 0, r: 0, leads: 0 };
+    const addRow = branch => {
+        const values = [branch.name, branch.staff.size, branch.v, branch.c, branch.r, branch.leads];
         const row = tbody.insertRow();
-        // Assign data-label for mobile view
-        row.insertCell().setAttribute('data-label', 'Branch Name');
-        row.lastChild.textContent = branch;
+        values.forEach((value, i) => {
+            const cell = row.insertCell();
+            cell.setAttribute('data-label', headers[i]); // for mobile view
+            cell.textContent = value;
+        });
+        return row;
+    };
 
-        row.insertCell().setAttribute('data-label', 'Employees with Activity');
-        row.lastChild.textContent = displayEmployeeCount;
-
-        row.insertCell().setAttribute('data-label', 'Total Visits');
-        row.lastChild.textContent = totalActivity['Visit'];
-
-        row.insertCell().setAttribute('data-label', 'Total Calls');
-        row.lastChild.textContent = totalActivity['Call'];
-
-        row.insertCell().setAttribute('data-label', 'Total References');
-        row.lastChild.textContent = totalActivity['Reference'];
-
-        row.insertCell().setAttribute('data-label', 'Total New Customer Leads');
-        row.lastChild.textContent = totalActivity['New Customer Leads'];
+    [...branches.values()].sort((x, y) => x.name.localeCompare(y.name)).forEach(branch => {
+        addRow(branch);
+        branch.staff.forEach(id => total.staff.add(id));
+        ['v', 'c', 'r', 'leads'].forEach(k => total[k] += branch[k]);
     });
+    addRow(total).style.fontWeight = 'bold';
 
     reportDisplay.appendChild(table);
 }
